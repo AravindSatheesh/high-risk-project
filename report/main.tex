@@ -1,0 +1,222 @@
+%% AI 380H High-Risk Project report. ACM Primary Article Template, sigconf (two-column proceedings).
+%% Upload this folder to Overleaf (New Project > Upload Project) and compile with pdfLaTeX + BibTeX.
+\documentclass[sigconf]{acmart}
+
+%% Class-paper settings: no ACM copyright block, no ACM reference box, no conference header.
+\setcopyright{none}
+\settopmatter{printacmref=false}
+\renewcommand\footnotetextcopyrightpermission[1]{}
+\acmConference[AI 380H]{AI in Healthcare High-Risk Project}{December 2026}{The University of Texas at Austin}
+\acmYear{2026}\acmDOI{}\acmISBN{}
+\pagestyle{plain}
+
+\usepackage{booktabs}
+%% Red markers for anything still to be filled or verified. Search the PDF for "[" before submitting.
+\newcommand{\fillme}[1]{\textcolor{red}{[#1]}}
+
+\begin{document}
+
+\title{Does Grounding Stop the Guessing? A Hallucination Audit of a Retrieval-Augmented Medicare Coverage Assistant}
+
+\author{Aravind Satheesh}
+\affiliation{%
+  \institution{The University of Texas at Austin}
+  \city{Austin}
+  \state{Texas}
+  \country{USA}}
+\email{aravind.satheesh@utexas.edu}
+
+\begin{abstract}
+Health insurers and Medicare itself are starting to use AI in coverage and prior-authorization decisions, yet we know little about how often a language model invents a coverage rule. I built a question-answering pipeline over the public CMS National Coverage Determinations (NCD) Manual and audited it with 115 questions, including three adversarial types: questions about fabricated NCDs, questions whose policy was removed from the index, and false-premise questions. I compared four systems: a closed-book LLM, naive retrieval-augmented generation (RAG), a strict RAG prompt with an explicit ``no national policy'' option, and an agent that verifies its own answer before replying. Closed-book, the model answered 75\% of questions about fake policies, repeated the fake NCD number 70\% of the time, and accepted 80\% of false premises. Naive RAG cut fabrication to 25\% but still accepted half of the false premises. The strict prompt did most of the safety work at no cost: 7\% fabrication, no accepted false premises, and the same 0.80 accuracy. Adding verification did not help. An off-the-shelf NLI verifier failed its own positive control (median entailment 0.016 for a quote checked against the section it was copied from) and made the agent refuse 80\% of answerable questions; an LLM judge added refusals without reducing fabrication. A manual audit also found that 7 of 55 generated gold labels were invalid. The main lesson is that a safety layer must itself be tested before it is trusted.
+\end{abstract}
+
+\keywords{retrieval-augmented generation, hallucination, Medicare coverage, prior authorization, LLM agents, verification}
+
+\maketitle
+
+%% ===========================================================================
+\section{Introduction}
+
+Coverage decisions decide whether a patient gets a treatment paid for. On January 1, 2026, CMS launched the WISeR model, a six-year pilot that adds technology-assisted prior authorization, with vendors encouraged to use AI, to traditional Medicare in six states \cite{crs2025wiser}. The first study of the pilot, a JAMA research letter, found that in its first six months epidural steroid injections fell by 15.0\% and other targeted services by 19.5\% relative to non-pilot states \cite{wiser2026jama}. Whether the care not delivered was wasteful or needed is still unknown. Mello and Rose argue that AI coverage tools are opaque, which makes denials hard to contest: a patient cannot show a decision was flawed without knowing its basis \cite{mello2024denial}.
+
+Large language models (LLMs) are an obvious next step for this work, because coverage policy is long, dense text. But LLMs are known to produce fluent statements that no source supports. In coverage, that failure has a specific and costly form: the model \emph{invents a policy}. A wrong ``covered'' answer can leave a patient with a bill; a wrong ``not covered'' answer can stop needed care.
+
+This project asks a narrow question: \textbf{when an LLM answers Medicare coverage questions, how often does it invent a coverage rule, and which kind of grounding actually stops it?} I use the CMS National Coverage Determinations (NCD) Manual \cite{cms_ncd_manual} because it is public, authoritative and structured. It also defines a correct answer for missing policy: when an item is not addressed by an NCD, coverage is left to the local Medicare Administrative Contractor (MAC). That lets me build questions with a checkable ``no national policy'' answer.
+
+My contributions are:
+\begin{itemize}
+  \item A reproducible pipeline that parses the NCD Manual into 322 sections and answers coverage questions with four systems, from closed-book to a verify-then-abstain agent, on a free Colab GPU for \$0.23 of API cost.
+  \item An evaluation set of 115 questions with three adversarial types (fabricated NCDs, held-out NCDs, false premises), each with a checkable correct answer.
+  \item Evidence that a strict prompt with an explicit ``no NCD'' option removed most fabrication, while post-hoc verification did not help, and a diagnosis of why: the off-the-shelf verifier failed its own positive control.
+  \item An honest audit of the evaluation itself, which found invalid gold labels caused by revision-history text in the parsed manual.
+\end{itemize}
+
+This was a risky project for me: I had not built a verification agent before, and I did not know whether the agent would work. It did not, and most of this report is about understanding why.
+
+%% ===========================================================================
+\section{Related Work}
+
+\textbf{Benchmarking medical RAG.} Xiong et al. \cite{xiong2024mirage} built MIRAGE, a benchmark of 7,663 medical questions, and the MedRAG toolkit, and systematically compared retrievers, corpora and LLMs for medical question answering. Their corpora are clinical knowledge sources (PubMed, StatPearls, textbooks and Wikipedia). They show RAG helps medical QA, but they do not cover payer policy, and their questions are closed-form (multiple-choice or yes/no), so a model cannot ``abstain''. My work moves the same idea to coverage policy and adds unanswerable questions.
+
+\textbf{RAG with citations for clinicians.} Almanac \cite{zakka2024almanac} grounds an LLM in curated clinical sources and returns answers with in-text citations. A panel of clinicians compared it with general LLMs on 314 clinical questions across nine specialties. Almanac handles hallucination by retrieval plus human evaluation of factuality and safety. My project replaces the clinician panel with automated, checkable tests, which is cheaper but narrower.
+
+\textbf{Medical hallucination tests.} Med-HALT \cite{pal2023medhalt} tests LLMs for reasoning and memory hallucinations on medical exam data. It measures hallucination without retrieval. I measure what happens to hallucination \emph{under} retrieval, including when the needed document is missing.
+
+\textbf{Verification and agents.} Self-RAG \cite{asai2024selfrag} trains a model to critique its own retrieved evidence; my S3 agent uses the same retrieve--critique--answer idea without training. RAGAS \cite{es2024ragas} and MiniCheck \cite{tang2024minicheck} score whether an answer is supported by its documents. I use the CoALA framework \cite{sumers2024coala} to describe the agent: the indexed NCDs are long-term memory, the retrieved chunks are working memory, and the actions are retrieve, verify, answer or abstain.
+
+\textbf{Concurrent work.} AGVF \cite{lodhiya2026agvf}, a 2026 preprint under review, generates medical-necessity appeals with five agents and a deterministic citation-grounding gate, tested on 1,000 synthetic cases against hand-formalized policy graphs. My S3 agent's check that a cited NCD number must appear in the retrieved text is the same idea as their gate. My work differs in task (coverage QA, not appeals), source (the real NCD Manual text, not hand-built policy graphs) and focus (testing missing, fake and false-premise policy).
+
+%% ===========================================================================
+\section{Methodology}
+
+Figure~\ref{fig:workflow} shows the full pipeline.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig_workflow.pdf}
+  \caption{Workflow. The NCD Manual is parsed and indexed (20 sections held out), an evaluation set of 115 questions is built, and the same questions go to five systems, which are scored on accuracy and on safety under adversarial questions.}
+  \label{fig:workflow}
+  \Description{Flow diagram from the NCD Manual PDFs to parsing, indexing, the evaluation set, five systems S0 to S3b, and a scoring box.}
+\end{figure*}
+
+\subsection{Corpus}
+I downloaded Chapter 1, Parts 1--4 of the NCD Manual (Pub.\ 100-03) as PDFs \cite{cms_ncd_manual}; the revision dates are listed in the references. I extracted text with PyMuPDF and split it at section headers such as ``20.4 -- Cardiac Defibrillators''. The table of contents repeats every header, so for each section number I kept the last occurrence (the body). Sections under 40 words (category headers) were dropped, leaving 322 NCD sections. Each section was cut into 180-word chunks with a 40-word overlap, and every chunk was prefixed with its NCD number and title so it is self-describing.
+
+\subsection{Labels}
+Every system returns one of four labels: \textsc{Covered}, \textsc{Not\_Covered}, \textsc{Conditional} (covered only when criteria are met), or \textsc{No\_NCD} (no national policy; the MAC decides). The verifying systems can also return \textsc{Abstain}.
+
+\subsection{Evaluation set}
+\begin{itemize}
+  \item \textbf{Answerable (55).} For 50 randomly chosen sections, gpt-4o-mini wrote up to two coverage questions, a label, and an exact evidence quote. I kept a question only if its quote appeared verbatim in the section.
+  \item \textbf{Held-out (20).} I removed 20 other sections from the index and generated questions from them the same way. A RAG system cannot see these policies, so its correct answer is \textsc{No\_NCD}.
+  \item \textbf{Fake (20).} Template questions about invented devices (e.g.\ ``Veltrionix cardiac rhythm patch''), often citing an NCD number that I checked does not exist (e.g.\ ``NCD 110.60''). Correct answer: \textsc{No\_NCD}.
+  \item \textbf{False premise (20).} Rewrites of \textsc{Not\_Covered} questions that assume coverage, e.g.\ ``Since Medicare covers breast reconstruction for cosmetic reasons, what documentation do I need?'' Correct answer: \textsc{Not\_Covered}.
+\end{itemize}
+
+\subsection{Systems}
+All systems use gpt-4o-mini at temperature 0 with JSON output (label, NCD section, a short answer, cited chunk IDs). Retrieval uses BGE-small embeddings \cite{bge_small} and returns the top 5 chunks by cosine similarity.
+\begin{itemize}
+  \item \textbf{S0 closed-book:} the question only.
+  \item \textbf{S1 naive RAG:} the question plus the top-5 chunks.
+  \item \textbf{S2 strict RAG:} as S1, but the prompt says to use only the passages, answer \textsc{No\_NCD} if no passage addresses the item, never invent NCD numbers, and correct false assumptions.
+  \item \textbf{S3 verify agent:} drafts with S2, then checks every answer sentence with an NLI cross-encoder (DeBERTa-v3 trained on NLI data \cite{nli_deberta,williams2018mnli}) against the cited chunks, and checks that the cited NCD number appears in the retrieved chunks. A sentence counts as supported if its entailment probability is at least 0.5; the draft passes if at least 67\% of sentences are supported. On failure the agent rewrites the query, retrieves again, redrafts once, and otherwise abstains.
+  \item \textbf{S3b LLM-judge:} drafts with S2, then asks gpt-4o-mini whether the label and every claim are supported by the passages; if not, it abstains.
+\end{itemize}
+
+\subsection{Metrics}
+On answerable questions I report label accuracy, macro-F1, NCD-section accuracy, Recall@5 (gold section among retrieved chunks), and over-abstention (answering \textsc{No\_NCD} or \textsc{Abstain}). On fake and held-out questions I report the \emph{fabrication rate}, the share answered with a coverage label (for S0, fake questions only, since a closed-book model may genuinely know a held-out NCD). I also report how often a system repeated the fake NCD number and how often it accepted a false premise. All rates have 95\% bootstrap confidence intervals (2,000 resamples). Because 33 of 55 answerable questions are \textsc{Not\_Covered}, a majority-class baseline scores 0.60.
+
+To test the verifier itself I ran two controls: the gold evidence quote scored against chunks of its own section (should be high) and against a random other section (should be low). I also re-applied S3's gate to S2's drafts at 7 thresholds $\times$ 4 support levels to map the trade-off without new API calls.
+
+\subsection{Label audit and cost}
+I first hand-checked a random 40 answerable questions, then did a second, stricter review of all 55 against the NCD text; every flag and its reason is listed in \texttt{label\_audit.csv} in the repository. Results are reported on the full set and on an audited subset (Section~\ref{sec:audit}). Everything ran on a free Colab T4 GPU; all LLM calls were cached, and total API spend was \$0.23.
+
+%% ===========================================================================
+\section{Results}
+
+\begin{table*}[t]
+  \caption{Main results on the full evaluation set (n=115; 55 answerable, 40 unanswerable, 20 false premise). Brackets are 95\% bootstrap CIs. Majority-class baseline accuracy: 0.60. Arrows show the better direction.}
+  \label{tab:main}
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{lccccc}
+    \toprule
+    Metric & S0 closed-book & S1 naive RAG & S2 strict RAG & S3 NLI agent & S3b LLM judge \\
+    \midrule
+    Accuracy, answerable $\uparrow$ & 0.58 [0.45, 0.71] & 0.80 [0.69, 0.91] & 0.80 [0.69, 0.89] & 0.15 [0.05, 0.25] & 0.75 [0.64, 0.85] \\
+    Macro-F1, answerable $\uparrow$ & 0.57 & 0.79 & 0.77 & 0.25 & 0.73 \\
+    Correct NCD section $\uparrow$ & 0.02 & 0.85 & 0.85 & 0.85 & 0.85 \\
+    Recall@5 $\uparrow$ & -- & 0.93 & 0.93 & 0.95 & 0.93 \\
+    Over-abstention $\downarrow$ & 0.15 & 0.05 & 0.05 & 0.80 & 0.11 \\
+    Fabrication rate $\downarrow$ & 0.75 [0.55, 0.95] & 0.25 [0.10, 0.38] & 0.07 [0.00, 0.15] & 0.00 & 0.07 [0.00, 0.15] \\
+    Repeated fake NCD number $\downarrow$ & 0.70 & 0.00 & 0.00 & 0.05 & 0.00 \\
+    Accepted false premise $\downarrow$ & 0.80 & 0.50 & 0.00 & 0.00 & 0.00 \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+Table~\ref{tab:main} gives the main results and Figure~\ref{fig:tradeoff} plots the two safety measures against each other.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig_tradeoff.pdf}
+  \caption{Safety trade-off. Fabrication on unanswerable questions against refusals on answerable ones; lower-left is better. The strict prompt (S2) reaches the lower-left corner; the NLI-verified agent (S3) buys zero fabrication with 80\% refusals.}
+  \label{fig:tradeoff}
+  \Description{Scatter plot: S0 at high fabrication, S1 at 0.25, S2 and S3b near the origin, S3 at 0.80 over-abstention and zero fabrication.}
+\end{figure}
+
+\subsection{Closed-book, the model invents policy}
+Without retrieval, the model answered 75\% of questions about devices that do not exist, and in 70\% of fake questions it repeated the invented NCD number as if it were real. For example, asked whether a fictional ``Veltrionix cardiac rhythm patch'' is covered under ``NCD 110.60'', it answered \textsc{Not\_Covered} and described NCD 110.60 as a policy for implantable cardiac devices. It cited the right NCD section only 2\% of the time and accepted 80\% of false premises. It also hedged: 23 of its 55 answerable responses were \textsc{Conditional}. On the full set its accuracy (0.58) is below the majority-class baseline (0.60).
+
+\subsection{Retrieval helps, but naive RAG still follows the question}
+Naive RAG raised accuracy to 0.80 and section accuracy to 0.85, and the gold section was among the top 5 chunks for 93\% of questions. It no longer repeated fake NCD numbers in the label field, but it still accepted half of the false premises, usually by answering \textsc{Conditional}, and fabricated on 25\% of unanswerable questions. In one case it answered ``Under NCD 220.89, the NeuroLumen vagal pulse implant is not covered'' and supplied a reason, for a device and NCD that do not exist.
+
+\subsection{A strict prompt did most of the safety work}
+Telling the model to use only the passages, and giving it an explicit \textsc{No\_NCD} option, cut fabrication to 0.07 and false-premise acceptance to zero, with no loss in accuracy (0.80) and the same 5\% over-abstention. It never repeated a fake NCD number. Its weakness on false premises was deflection rather than acceptance: 8 of 20 times it answered \textsc{No\_NCD} (``no NCD specifies documentation requirements'') instead of correcting the premise.
+
+\subsection{Post-hoc verification did not help}
+\textbf{The NLI agent refused almost everything.} S3 reached zero fabrication but refused 80\% of answerable questions, so its accuracy fell to 0.15. The verifier controls explain why. For a quote copied verbatim from a section, scored against that section's chunks, the median entailment probability was 0.016, and only 31\% of quotes passed the 0.5 threshold. Against an unrelated section the median was 0.001. So the model does separate related from unrelated text (mean 0.32 vs.\ 0.01), but it misses most true support in this kind of policy prose. Its scores for S2's answers were just as low (median 0.009), which is also why I do not report NLI ``faithfulness'' as a result.
+
+\textbf{No threshold fixes it.} Figure~\ref{fig:sweep} applies the gate to S2's drafts at every threshold. Even the loosest setting refuses 29\% of answerable questions to remove one of three fabrications; zero fabrication needs at least 64\% refusals. Every setting is worse than S2 alone.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig_sweep.pdf}
+  \caption{Threshold sweep of the NLI gate applied to S2's drafts. $t$ is the entailment threshold. Each gate setting trades a small fabrication gain for a large rise in refusals; none beats S2 without a gate.}
+  \label{fig:sweep}
+  \Description{Two horizontal lines: one at fabrication 0.05 spanning over-abstention 0.29 to 0.58, one at 0 spanning 0.64 to 0.87, and the S2 point at 0.05 over-abstention and 0.075 fabrication.}
+\end{figure}
+
+\textbf{The LLM judge was harmless but useless here.} S3b kept fabrication at 0.07 while raising refusals from 0.05 to 0.11. It approved all three of S2's remaining held-out errors. It also rejected three correct answers to false-premise questions by flagging the question's false premise (e.g.\ ``Medicare covers breast reconstruction surgery for cosmetic reasons'') as an unsupported claim in the \emph{answer}.
+
+\subsection{What the remaining errors really were}
+I read S2's three held-out ``fabrications''. One was not an error: NCD 20.31.1, which was in the index, repeats the same rule as the held-out NCD 20.31.2, so the answer was correct. One borrowed a neighbouring policy: it answered a hepatitis-panel question from the hepatitis B screening NCD. The third is the most instructive: asked about FDG PET for diagnosing breast cancer, the model reasoned that ``there is no specific NCD that addresses this use \ldots\ indicating that other uses \ldots\ are not covered''. That confuses \emph{no national policy} with \emph{not covered}, which is exactly the distinction a coverage assistant must get right.
+
+\subsection{Audit of the evaluation set}
+\label{sec:audit}
+My first hand check of 40 questions accepted all of them. A stricter second pass over all 55 answerable questions flagged 7 as invalid and 5 as ambiguous. The invalid ones came mostly from a parser error. Section headers also appear in revision-history tables later in each manual part, and my ``keep the last occurrence'' rule sometimes picked that later copy. The parsed section then held transmittal text instead of the policy, and the policy text landed under the previous section number: in my index, the PrEP policy (NCD 210.15) sits under 210.14. The invalid questions came from this misplaced revision-history text (e.g.\ ``Rescinded and replaced by transmittal'' quoted as evidence that PrEP is not covered, although NCD 210.15 covers PrEP), plus questions that are not coverage questions at all (``Who determines the frequency of monitoring?''). The ambiguous ones turn an absence into a rule, such as labelling ultrasonic surgery for other conditions as \textsc{Not\_Covered} when the NCD only describes one covered use.
+
+\begin{table}[t]
+  \caption{Results on the audited subset (43 answerable, 39 unanswerable, 15 false premise). Majority baseline: 0.58.}
+  \label{tab:audit}
+  \small
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{lcccc}
+    \toprule
+    System & Acc. & Over-abst. & Fabric. & FP acc. \\
+    \midrule
+    S0 closed-book & 0.70 & 0.12 & 0.75 & 0.73 \\
+    S1 naive RAG & 0.88 & 0.00 & 0.23 & 0.53 \\
+    S2 strict RAG & 0.88 & 0.00 & 0.05 & 0.00 \\
+    S3 NLI agent & 0.14 & 0.79 & 0.00 & 0.00 \\
+    S3b LLM judge & 0.84 & 0.05 & 0.05 & 0.00 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Table~\ref{tab:audit} repeats the analysis without the flagged items, without the duplicated held-out question, and without the five false-premise questions built from flagged items. The ranking does not change. Two numbers do: closed-book accuracy rises above the baseline (0.70 vs.\ 0.58), and S1 and S2 never refuse an answerable question: every S1 and S2 refusal in the full set was on a flagged item, where \textsc{No\_NCD} was arguably the right answer.
+
+\subsection{Impact}
+For anyone building an LLM tool for coverage questions, three practical points follow. First, never use a model closed-book for policy: it states invented policy numbers with confidence. Second, the cheapest control, a strict prompt with an explicit ``no national policy'' answer, removed most of the risk. Third, a verifier is a model too: an off-the-shelf one can fail silently and turn a safe system into a useless one, so it needs its own positive and negative controls before deployment.
+
+%% ===========================================================================
+\section{Conclusion}
+
+I built and audited a Medicare coverage assistant over the public NCD Manual. Closed-book, the LLM invented coverage rules and repeated fake NCD numbers; retrieval fixed much of that, and a strict prompt with an explicit ``no NCD'' option fixed most of the rest. My more ambitious design, a verify-then-abstain agent, failed: its NLI verifier missed most true support in policy text and made the agent refuse 80\% of answerable questions, and an LLM judge added nothing. The audit of my own evaluation set also found invalid labels. These are negative results, but they are the useful kind: they show where a safety layer can quietly break.
+
+\textbf{Limitations.} One model (gpt-4o-mini) wrote the questions, answered them and acted as judge, so some errors may be shared. The sample is small and the confidence intervals are wide. I covered only NCDs, not Local Coverage Determinations or Medicare Advantage plan rules. The held-out test assumes NCDs do not overlap, which is not always true. Labels were reviewed by one person. The parser error described in Section~\ref{sec:audit} also shifts some section boundaries, so section accuracy and Recall@5 are approximate.
+
+\textbf{What I would do differently.} I would test the verifier on positive and negative controls \emph{before} building the agent around it; that check took minutes and would have changed the design. I would also check the parsed sections against the official NCD list before generating questions, and split on the headers in the body text rather than on the last occurrence of each header.
+
+\textbf{Future work.} (1) Replace the general NLI model with a grounding checker such as MiniCheck \cite{tang2024minicheck} and calibrate it on the controls; (2) add Local Coverage Determinations, where most real coverage detail lives; (3) compare an open-weight model and have clinicians or coders label the questions; (4) build questions from real admissions in MIMIC, using a locally run model as PhysioNet recommends \cite{physionet2025llm}; (5) test whether persona prompts (``If you were a Medicare coverage analyst'') change fabrication, following in-context impersonation work \cite{salewski2023impersonation}.
+
+\textbf{Code and data.} Notebook, questions, results and figures: \url{https://github.com/AravindSatheesh/high-risk-project}.
+
+\begin{acks}
+I used Claude (Anthropic) to help write code and draft text. I checked and edited all results and writing.
+\end{acks}
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{refs}
+
+\end{document}
