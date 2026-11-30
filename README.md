@@ -9,13 +9,14 @@ adversarial questions about fabricated NCDs, NCDs held out of the index, and fal
 ## Files
 | Path | Contents |
 |---|---|
-| `ncd_rag_audit.ipynb` | Full pipeline: corpus download and parsing, indexing, question generation, the five systems, metrics, verifier diagnostics, label audit |
+| `ncd_rag_audit.ipynb` | Executed notebook (all outputs shown). Full pipeline: corpus download and parsing, indexing, question generation, the five systems, metrics, verifier diagnostics, label audit |
 | `data/questions.jsonl` | The 115 evaluation questions with gold labels |
 | `data/llm_cache.jsonl` | Every LLM call and response from the reported run; the notebook replays it by default (no key, no cost) |
 | `data/split.json` | Held-out and question-source NCD sections, and manual revisions |
 | `data/handcheck_first_pass.csv` | First-pass manual check of 40 random answerable questions |
 | `data/label_audit.csv` | Second review of all 55 answerable questions, plus excluded items, with reasons |
-| `results/` | Per-system answers, `per_question.csv`, metric tables, verifier diagnostics, threshold sweep |
+| `repo_update/results/` | Full outputs of the notebook run: per-system answers, `per_question.csv`, metric tables (`metrics_table_final.csv`, `metrics_table_audited.csv`), verifier diagnostics, threshold sweep, figures |
+| `results/` | Copies of `per_question.csv` and `S3b_llm_judge.jsonl` |
 | `report/` | ACM-format report source (`main.tex`, `refs.bib`), figures, and `make_figures.py` |
 
 ## Running
