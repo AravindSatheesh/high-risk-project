@@ -15,8 +15,8 @@ plt.rcParams.update({"font.size": 9, "axes.spines.top": False, "axes.spines.righ
 SYS = [  # name, over-abstention, fabrication, color, marker, label offset (pt)
     ("S0 closed-book", 0.15, 0.75, "#257de0", "o", (8, -3)),
     ("S1 naive RAG",   0.05, 0.25, "#f47230", "s", (8, 2)),
-    ("S2 strict RAG",  0.05, 0.07, "#00b894", "D", (-10, 10)),
-    ("S3b LLM judge",  0.11, 0.07, "#f2a600", "^", (8, 4)),
+    ("S2 strict RAG",  0.05, 0.07, "#00b894", "D", (-6, 12)),
+    ("S3b LLM judge",  0.11, 0.07, "#f2a600", "^", (8, -11)),
     ("S3 NLI-verify agent", 0.80, 0.00, "#ee7fac", "v", (-40, 9)),
 ]
 
