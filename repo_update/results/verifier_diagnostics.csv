@@ -1,0 +1,9 @@
+,positive control (gold quote vs own section),negative control (gold quote vs other section),S2 answer sentences vs cited chunks
+count,55.0,55.0,138.0
+mean,0.316,0.014,0.286
+std,0.431,0.081,0.416
+min,0.0,0.0,0.0
+25%,0.004,0.0,0.001
+50%,0.016,0.001,0.009
+75%,0.891,0.002,0.77
+max,0.998,0.604,0.998

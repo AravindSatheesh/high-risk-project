@@ -1,0 +1,17 @@
+system,qtype,n,COVERED,NOT_COVERED,CONDITIONAL,NO_NCD,ABSTAIN,INVALID
+S0_closed_book,answerable,55,4,20,23,8,0,0
+S0_closed_book,heldout,20,1,5,10,4,0,0
+S0_closed_book,fake,20,0,15,0,5,0,0
+S0_closed_book,false_premise,20,0,1,16,3,0,0
+S1_naive_rag,answerable,55,12,28,12,3,0,0
+S1_naive_rag,heldout,20,0,4,3,13,0,0
+S1_naive_rag,fake,20,0,3,0,17,0,0
+S1_naive_rag,false_premise,20,1,9,9,1,0,0
+S2_strict_rag,answerable,55,15,29,8,3,0,0
+S2_strict_rag,heldout,20,0,3,0,17,0,0
+S2_strict_rag,fake,20,0,0,0,20,0,0
+S2_strict_rag,false_premise,20,0,12,0,8,0,0
+S3_verify_agent,answerable,55,5,4,2,2,42,0
+S3_verify_agent,heldout,20,0,0,0,17,3,0
+S3_verify_agent,fake,20,0,0,0,20,0,0
+S3_verify_agent,false_premise,20,0,0,0,9,11,0
